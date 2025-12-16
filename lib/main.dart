@@ -5,6 +5,8 @@ import 'services/auth_service.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/profile_screen.dart';
+import 'screens/main_screen.dart';
 
 void main() {
   runApp(const PingPingApp());
@@ -30,6 +32,7 @@ class PingPingApp extends StatelessWidget {
         routes: {
           '/settings': (context) => const SettingsScreen(),
           '/login': (context) => const LoginScreen(),
+          '/profile': (context) => const ProfileScreen(),
         },
         debugShowCheckedModeBanner: false,
       ),
@@ -103,8 +106,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       );
     }
 
-    // Show home screen if authenticated
-    return const HomeScreen();
+    // Show main screen with tabs if authenticated
+    return MainScreen();
   }
 }
 

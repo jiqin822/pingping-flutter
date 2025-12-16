@@ -32,6 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoadingAgents = false;
   String? _agentsError;
   String? _username;
+  double _ttsVolume = 1.0; // TTS volume (0.0 to 1.0)
   
   final List<Map<String, String>> _languages = [
     {'code': 'en', 'name': 'English'},
@@ -98,6 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _selectedLanguage = prefs.getString('language') ?? 'en';
       _agentIdController.text = prefs.getString('agent_id') ?? '';
       _activationCodeController.text = prefs.getString('activation_code') ?? '';
+      _ttsVolume = prefs.getDouble('tts_volume') ?? 1.0;
     });
     
     // Load device info after loading settings (will auto-fill if empty)
@@ -203,10 +205,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final macAddress = _deviceMacController.text.trim();
       
-      // Step 1: Register device and get activation code
-      final activationCode = await DeviceRegistration.registerDevice(macAddress);
+      // Step 1: Get activation code from OTA endpoint (recommended method)
+      final activationCode = await DeviceRegistration.getActivationCodeFromOTA(macAddress);
       
-      if (activationCode == null) {
+      // Fallback to register endpoint if OTA fails
+      final finalActivationCode = activationCode ?? await DeviceRegistration.registerDevice(macAddress);
+      
+      if (finalActivationCode == null) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Device registration failed. Check server URL and try again.')),
@@ -220,8 +225,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       // Show activation code to user
       setState(() {
-        _receivedActivationCode = activationCode;
-        _activationCodeController.text = activationCode; // Pre-fill the code
+        _receivedActivationCode = finalActivationCode;
+        _activationCodeController.text = finalActivationCode; // Pre-fill the code
         _isRegistering = false;
       });
 
@@ -419,7 +424,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       final deviceMac = prefs.getString('deviceMac') ?? 'AA:BB:CC:DD:EE:FF';
       
-      final newActivationCode = await DeviceRegistration.registerDevice(deviceMac);
+      // Try OTA endpoint first, fallback to register endpoint
+      final newActivationCode = await DeviceRegistration.getActivationCodeFromOTA(deviceMac) 
+          ?? await DeviceRegistration.registerDevice(deviceMac);
       if (newActivationCode == null || newActivationCode.isEmpty) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -521,9 +528,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await prefs.setString('deviceName', _deviceNameController.text);
     await prefs.setString('deviceMac', _deviceMacController.text);
     await prefs.setString('language', _selectedLanguage);
+    await prefs.setDouble('tts_volume', _ttsVolume);
     
-    // Reconnect with new settings
+    // Apply volume to audio service and reconnect with new settings
     final app = Provider.of<Application>(context, listen: false);
+    await app.audioService.setVolume(_ttsVolume);
     app.protocolService.disconnect();
     
     // Wait a bit before reconnecting
@@ -548,7 +557,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
-      body: ListView(
+      resizeToAvoidBottomInset: false, // Prevent keyboard from pushing content up
+      body: GestureDetector(
+        onTap: () {
+          // Dismiss keyboard when tapping outside text fields
+          FocusScope.of(context).unfocus();
+        },
+        child: ListView(
         children: [
           // Server Configuration
           Padding(
@@ -640,6 +655,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       });
                     }
                   },
+                ),
+              ],
+            ),
+          ),
+          
+          const Divider(),
+          
+          // Audio Settings
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Audio Settings',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const Icon(Icons.volume_up, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'TTS Volume: ${(_ttsVolume * 100).toStringAsFixed(0)}%',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          Slider(
+                            value: _ttsVolume,
+                            min: 0.0,
+                            max: 1.0,
+                            divisions: 20,
+                            label: '${(_ttsVolume * 100).toStringAsFixed(0)}%',
+                            onChanged: (double value) async {
+                              setState(() {
+                                _ttsVolume = value;
+                              });
+                              // Apply volume immediately
+                              final app = Provider.of<Application>(context, listen: false);
+                              await app.audioService.setVolume(value);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.volume_mute, size: 18),
+                      label: const Text('Mute'),
+                      onPressed: () async {
+                        setState(() {
+                          _ttsVolume = 0.0;
+                        });
+                        final app = Provider.of<Application>(context, listen: false);
+                        await app.audioService.setVolume(0.0);
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.volume_down, size: 18),
+                      label: const Text('50%'),
+                      onPressed: () async {
+                        setState(() {
+                          _ttsVolume = 0.5;
+                        });
+                        final app = Provider.of<Application>(context, listen: false);
+                        await app.audioService.setVolume(0.5);
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.volume_up, size: 18),
+                      label: const Text('100%'),
+                      onPressed: () async {
+                        setState(() {
+                          _ttsVolume = 1.0;
+                        });
+                        final app = Provider.of<Application>(context, listen: false);
+                        await app.audioService.setVolume(1.0);
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1265,6 +1374,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

@@ -63,6 +63,7 @@ class Application extends ChangeNotifier {
   bool get isListening => _isListening;
   String get statusMessage => _statusMessage;
   WebSocketProtocol get protocolService => _protocolService;
+  AudioService get audioService => _audioService;
   List<ConversationMessage> get conversationHistory => List.unmodifiable(_conversationHistory);
   double get audioLevel => _audioLevel; // Audio level for visual indicator
   bool get isSendingAudio => _isSendingAudio; // Whether audio is being processed and sent

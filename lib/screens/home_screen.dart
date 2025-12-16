@@ -88,11 +88,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         final agentName = app.currentAgentName;
                         final agentId = app.currentAgentId;
                         
-                        // Debug: Print agent info in UI
-                        if (agentName != null || agentId != null) {
-                          print("UI: Displaying agent - name: $agentName, id: $agentId");
-                        }
-                        
                         if (agentName != null && agentName.isNotEmpty) {
                           return Expanded(
                             child: Row(

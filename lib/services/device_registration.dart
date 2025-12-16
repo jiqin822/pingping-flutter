@@ -75,7 +75,7 @@ class DeviceRegistration {
   /// Registration API is typically on port 8002, while WebSocket is on port 8000
   static Future<String> _getBaseServerURL() async {
     final prefs = await SharedPreferences.getInstance();
-    final wsUrl = prefs.getString('serverURL') ?? 'ws://192.168.86.174:8000/xiaozhi/v1/';
+    final wsUrl = prefs.getString('serverURL') ?? 'ws://localhost:8000/xiaozhi/v1/';
     
     // Convert WebSocket URL to HTTP URL
     // ws://host:port/path -> http://host:port
@@ -90,16 +90,98 @@ class DeviceRegistration {
     return '$scheme://${uri.host}:$port';
   }
 
-  /// Register device with server
+  /// Get activation code from OTA endpoint (recommended method)
+  /// POST /pingping/ota/
+  /// Headers: Device-Id: {MAC_ADDRESS}, Client-Id: {CLIENT_ID} (optional)
+  /// Response: { "activation": { "code": "123456", ... }, ... }
+  static Future<String?> getActivationCodeFromOTA(String macAddress) async {
+    try {
+      final baseUrl = await _getBaseServerURL();
+      final url = Uri.parse('$baseUrl/pingping/ota/');
+      
+      // Get client ID (use device MAC as fallback)
+      final prefs = await SharedPreferences.getInstance();
+      final clientId = prefs.getString('clientId') ?? macAddress;
+      
+      print("Getting activation code from OTA with MAC: $macAddress");
+      print("POST $url");
+      
+      // Build request body with minimal device info
+      final requestBody = {
+        'version': 1,
+        'mac_address': macAddress,
+        'application': {
+          'name': 'pingping-flutter',
+          'version': '1.0.0',
+        },
+        'board': {
+          'type': 'Flutter',
+          'mac': macAddress,
+        },
+      };
+      
+      final response = await http.post(
+        url,
+        headers: {
+          'Device-Id': macAddress,  // Required header
+          'Client-Id': clientId,    // Optional header
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(requestBody),
+      );
+
+      print("OTA response status: ${response.statusCode}");
+      print("OTA response body: ${response.body}");
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        await prefs.setString('deviceMac', macAddress);
+        
+        try {
+          final json = jsonDecode(response.body) as Map<String, dynamic>;
+          
+          // Check if device is already bound (activation field will be null)
+          if (json['activation'] == null) {
+            print("Device is already bound - no activation code needed");
+            return null;
+          }
+          
+          // Extract activation code from activation.code field
+          if (json['activation'] is Map<String, dynamic>) {
+            final activation = json['activation'] as Map<String, dynamic>;
+            final activationCode = activation['code'] as String?;
+            if (activationCode != null && activationCode.isNotEmpty) {
+              print("Activation code received: $activationCode");
+              return activationCode;
+            }
+          }
+          
+          print("OTA response format unexpected: $json");
+          return null;
+        } catch (e) {
+          print("Failed to parse OTA response: $e");
+          return null;
+        }
+      } else {
+        print("OTA request failed: ${response.statusCode} - ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      print("Error getting activation code from OTA: $e");
+      return null;
+    }
+  }
+
+  /// Register device with server (backup method - generates different type of code)
   /// POST /pingping/device/register
   /// Body: { "macAddress": "AA:BB:CC:DD:EE:FF" }
-  /// Response: { "code": 0, "data": "123456" }  // 6-digit activation code
+  /// Response: { "code": 0, "data": "123456" }  // 6-digit code (for registration, not activation)
+  /// Note: This is a backup method. Use getActivationCodeFromOTA() for the proper activation flow.
   static Future<String?> registerDevice(String macAddress) async {
     try {
       final baseUrl = await _getBaseServerURL();
       final url = Uri.parse('$baseUrl/pingping/device/register');
       
-      print("Registering device with MAC: $macAddress");
+      print("Registering device with MAC: $macAddress (backup method)");
       print("POST $url");
       
       final response = await http.post(
@@ -108,7 +190,7 @@ class DeviceRegistration {
           'Content-Type': 'application/json',
         },
         body: jsonEncode({
-          'macAddress': macAddress, // Note: server expects "macAddress" not "mac_address"
+          'macAddress': macAddress,
         }),
       );
 
@@ -123,9 +205,9 @@ class DeviceRegistration {
           final json = jsonDecode(response.body) as Map<String, dynamic>;
           // Response format: { "code": 0, "data": "123456" }
           if (json['code'] == 0 && json['data'] != null) {
-            final activationCode = json['data'].toString();
-            print("Device registered. Activation code: $activationCode");
-            return activationCode;
+            final code = json['data'].toString();
+            print("Device registered. Code: $code");
+            return code;
           } else {
             print("Registration response format unexpected: $json");
             return null;
@@ -155,7 +237,7 @@ class DeviceRegistration {
       
       // Get device MAC address
       final prefs = await SharedPreferences.getInstance();
-      final deviceMac = prefs.getString('deviceMac') ?? 'AA:BB:CC:DD:EE:FF';
+      final deviceMac = prefs.getString('deviceMac') ?? 'UNKOWN-DEVICE-MAC';
       
       // Get auth token
       final authToken = prefs.getString('authToken');

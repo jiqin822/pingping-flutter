@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 import 'opus_encoder.dart';
 
@@ -416,6 +417,122 @@ class AudioService {
   Future<void> _ensureStreamPlayer() async {
     if (!_streamPlayer.isOpen()) {
       await _streamPlayer.openPlayer();
+      // Set volume from preferences
+      await _loadAndSetVolume();
+    }
+  }
+
+  /// Load volume from preferences and apply it
+  Future<void> _loadAndSetVolume() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final volume = prefs.getDouble('tts_volume') ?? 1.0; // Default to 100%
+      await setVolume(volume);
+    } catch (e) {
+      print("Error loading volume: $e");
+      // Set to default if loading fails
+      await setVolume(1.0);
+    }
+  }
+
+  /// Set playback volume
+  /// [volume] - Volume level from 0.0 (mute) to 1.0 (maximum)
+  Future<void> setVolume(double volume) async {
+    if (volume < 0.0) volume = 0.0;
+    if (volume > 1.0) volume = 1.0;
+    
+    try {
+      // Ensure player is open (but don't call _loadAndSetVolume to avoid recursion)
+      if (!_streamPlayer.isOpen()) {
+        await _streamPlayer.openPlayer();
+      }
+      
+      await _streamPlayer.setVolume(volume);
+      print("TTS volume set to: ${(volume * 100).toStringAsFixed(0)}%");
+      
+      // Save volume preference
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('tts_volume', volume);
+    } catch (e) {
+      print("Error setting volume: $e");
+    }
+  }
+
+  /// Get current volume
+  Future<double> getVolume() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getDouble('tts_volume') ?? 1.0;
+    } catch (e) {
+      return 1.0;
+    }
+  }
+
+  /// Record audio to a specific file (for voice print)
+  /// Returns the path to the recorded file
+  Future<String?> recordToFile(String filePath, {int durationSeconds = 10}) async {
+    if (_isRecording) {
+      print("Already recording, cannot start file recording");
+      return null;
+    }
+    
+    if (_isStopping) {
+      print("Still stopping previous recording, please wait");
+      return null;
+    }
+
+    try {
+      // Ensure we have microphone permission
+      final hasPermission = await _requestPermission();
+      if (!hasPermission) {
+        print("Cannot start recording - microphone permission not granted");
+        return null;
+      }
+
+      // Initialize recorder
+      await _initializeRecorder(forceRecreate: true);
+
+      // Use PCM16 codec with .pcm extension (same as existing recording code)
+      // This is the most compatible format
+      String finalFilePath = filePath;
+      if (!filePath.toLowerCase().endsWith('.pcm')) {
+        // Change extension to .pcm if it's not already
+        finalFilePath = filePath.replaceAll(RegExp(r'\.[^.]+$'), '.pcm');
+      }
+
+      print("Recording with PCM16 codec to file: $finalFilePath");
+
+      // Start recording to file (same approach as existing startRecording method)
+      await _recorder!.startRecorder(
+        toFile: finalFilePath,
+        codec: Codec.pcm16, // PCM16 format - same as existing recording
+        sampleRate: 16000,
+        numChannels: 1,
+      );
+
+      _isRecording = true;
+      print("Recording to file: $finalFilePath");
+
+      // Record for specified duration
+      await Future.delayed(Duration(seconds: durationSeconds));
+
+      // Stop recording
+      await stopRecording();
+
+      // Verify file exists
+      final file = File(finalFilePath);
+      if (await file.exists()) {
+        final fileSize = await file.length();
+        print("Recording complete. File size: $fileSize bytes");
+        return finalFilePath;
+      } else {
+        print("Recording file not found after recording");
+        return null;
+      }
+    } catch (e) {
+      print("Error recording to file: $e");
+      _isRecording = false;
+      return null;
     }
   }
   
